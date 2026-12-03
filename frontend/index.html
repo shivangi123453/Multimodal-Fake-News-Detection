@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multimodal Fake News Detector</title>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--tx:#e2e8f0;--mut:#94a3b8;--acc:#6366f1;--real:#22c55e;--fake:#ef4444;--unc:#f59e0b}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+  header{padding:24px;text-align:center} h1{margin:0;font-size:1.6rem} header p{color:var(--mut);margin:6px 0 0}
+  main{max-width:980px;margin:auto;padding:16px;display:grid;gap:16px;grid-template-columns:1fr 1fr}
+  @media(max-width:800px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border-radius:14px;padding:18px}
+  textarea{width:100%;min-height:130px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:var(--tx);padding:10px;font:inherit;resize:vertical}
+  #drop{border:2px dashed #475569;border-radius:10px;padding:20px;text-align:center;cursor:pointer;color:var(--mut);margin-top:12px}
+  #drop img{max-width:100%;max-height:220px;border-radius:8px}
+  button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-size:1rem;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  .badge{display:inline-block;padding:6px 16px;border-radius:999px;font-weight:700;text-transform:uppercase}
+  .real{background:var(--real)} .fake{background:var(--fake)} .uncertain{background:var(--unc);color:#111}
+  .bar{height:10px;border-radius:6px;background:#0f172a;margin:4px 0 10px;overflow:hidden}
+  .bar>div{height:100%} .row{display:flex;justify-content:space-between;font-size:.9rem;color:var(--mut)}
+  .evi{border-left:3px solid var(--acc);padding:6px 10px;margin:8px 0;background:#0f172a;border-radius:0 6px 6px 0;font-size:.9rem}
+  .evi a{color:#a5b4fc} .muted{color:var(--mut);font-size:.9rem} .warn{background:#78350f;padding:8px;border-radius:6px;font-size:.85rem}
+  h3{margin:14px 0 6px;font-size:1rem}
+</style>
+</head>
+<body>
+<header><h1>🔍 Multimodal Fake News Detector</h1>
+<p>Vision-Language model that checks whether the text and image tell a credible story</p></header>
+<main>
+  <section class="card">
+    <h3 style="margin-top:0">1. News post text</h3>
+    <textarea id="text" placeholder="Paste the headline / caption / tweet…"></textarea>
+    <h3>2. Attached image</h3>
+    <div id="drop">Click or drop an image here<input id="file" type="file" accept="image/*" hidden></div>
+    <button id="go">Analyze</button>
+  </section>
+  <section class="card" id="out"><p class="muted">Results will appear here.</p></section>
+</main>
+<script>
+const API = location.origin.startsWith("http") ? "" : "http://localhost:8000";
+const $ = id => document.getElementById(id);
+let imgFile = null;
+const drop = $("drop"), fileInp = $("file");
+drop.onclick = () => fileInp.click();
+fileInp.onchange = () => setImg(fileInp.files[0]);
+drop.ondragover = e => e.preventDefault();
+drop.ondrop = e => { e.preventDefault(); setImg(e.dataTransfer.files[0]); };
+function setImg(f){ if(!f) return; imgFile=f; drop.innerHTML=""; const i=document.createElement("img"); i.src=URL.createObjectURL(f); drop.appendChild(i); }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+
+$("go").onclick = async () => {
+  const text = $("text").value.trim();
+  if(!text || !imgFile){ alert("Please provide both text and an image."); return; }
+  const fd = new FormData(); fd.append("text", text); fd.append("image", imgFile);
+  $("go").disabled = true; $("out").innerHTML = '<p class="muted">Analyzing…</p>';
+  try{
+    const r = await fetch(API + "/api/predict", {method:"POST", body:fd});
+    if(!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    render(await r.json());
+  }catch(e){ $("out").innerHTML = '<p class="warn">Error: '+esc(e.message)+'</p>'; }
+  $("go").disabled = false;
+};
+
+function render(d){
+  const colors = {real:"var(--real)", fake:"var(--fake)", uncertain:"var(--unc)"};
+  let h = `<span class="badge ${d.label}">${d.label}</span>`;
+  if(d.model_note) h += `<p class="warn">${esc(d.model_note)}</p>`;
+  h += "<h3>Class probabilities</h3>";
+  for(const [k,v] of Object.entries(d.probabilities))
+    h += `<div class="row"><span>${k}</span><span>${(v*100).toFixed(1)}%</span></div><div class="bar"><div style="width:${v*100}%;background:${colors[k]}"></div></div>`;
+  h += `<h3>Image–text consistency</h3><p>${esc(d.consistency)} <span class="muted">(similarity ${d.image_text_similarity})</span></p>`;
+  if(d.language_cues.length) h += `<h3>Suspicious language</h3><p>${d.language_cues.map(esc).join(", ")}</p>`;
+  h += `<h3>Explanation</h3><p>${md(d.explanation)}</p>`;
+  h += "<h3>Retrieved evidence</h3>";
+  h += d.evidence.length ? d.evidence.map(e=>`<div class="evi"><b>${esc(e.source)}</b>: <a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a><br>${esc(e.snippet)}</div>`).join("") : '<p class="muted">None found.</p>';
+  $("out").innerHTML = h;
+}
+</script>
+</body>
+</html>

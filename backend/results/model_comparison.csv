@@ -1,0 +1,4 @@
+Model,Accuracy (%),Macro-F1
+text_only,88.89,0.625
+image_only,38.89,0.1867
+fusion,88.89,0.625
